@@ -1,17 +1,30 @@
+import os
+import uuid
+import pymysql
+
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
-from typing import Dict
-from uuid import uuid4
-from datetime import datetime, timezone
+from typing import Optional
+
+load_dotenv()
 
 app = FastAPI(
     title="ClaimFlow API",
     description="Healthcare Claims Processing Platform",
-    version="1.0.0"
+    version="2.0.0"
 )
 
-# Temporary in-memory storage
-claims: Dict[str, dict] = {}
+
+def get_db_connection():
+    return pymysql.connect(
+        host=os.getenv("DB_HOST"),
+        user=os.getenv("DB_USER"),
+        password=os.getenv("DB_PASSWORD"),
+        database=os.getenv("DB_NAME"),
+        cursorclass=pymysql.cursors.DictCursor,
+        autocommit=True
+    )
 
 
 class ClaimRequest(BaseModel):
@@ -23,50 +36,112 @@ class ClaimRequest(BaseModel):
 
 @app.get("/health")
 def health_check():
-    return {
-        "status": "healthy",
-        "service": "ClaimFlow API"
-    }
+    try:
+        connection = get_db_connection()
+        connection.close()
+
+        return {
+            "status": "healthy",
+            "database": "connected",
+            "service": "ClaimFlow API"
+        }
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Database connection failed"
+        )
 
 
 @app.post("/claims", status_code=status.HTTP_201_CREATED)
 def create_claim(claim: ClaimRequest):
-    claim_id = str(uuid4())
+    claim_id = str(uuid.uuid4())
 
-    claim_record = {
-        "claim_id": claim_id,
-        "member_id": claim.member_id,
-        "provider_name": claim.provider_name,
-        "claim_amount": claim.claim_amount,
-        "description": claim.description,
-        "status": "SUBMITTED",
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
+    try:
+        connection = get_db_connection()
 
-    claims[claim_id] = claim_record
+        with connection.cursor() as cursor:
+            sql = """
+                INSERT INTO claims
+                (claim_id, member_id, provider_name,
+                 claim_amount, description, status)
+                VALUES (%s, %s, %s, %s, %s, %s)
+            """
 
-    return {
-        "message": "Claim submitted successfully",
-        "claim": claim_record
-    }
+            cursor.execute(sql, (
+                claim_id,
+                claim.member_id,
+                claim.provider_name,
+                claim.claim_amount,
+                claim.description,
+                "SUBMITTED"
+            ))
+
+        connection.close()
+
+        return {
+            "message": "Claim submitted successfully",
+            "claim_id": claim_id,
+            "status": "SUBMITTED"
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to save claim"
+        )
 
 
 @app.get("/claims")
 def get_all_claims():
-    return {
-        "total_claims": len(claims),
-        "claims": list(claims.values())
-    }
+    try:
+        connection = get_db_connection()
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM claims ORDER BY id DESC")
+            records = cursor.fetchall()
+
+        connection.close()
+
+        return {
+            "total_claims": len(records),
+            "claims": records
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to retrieve claims"
+        )
 
 
 @app.get("/claims/{claim_id}")
 def get_claim(claim_id: str):
-    claim = claims.get(claim_id)
+    try:
+        connection = get_db_connection()
 
-    if not claim:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT * FROM claims WHERE claim_id = %s",
+                (claim_id,)
+            )
+            record = cursor.fetchone()
+
+        connection.close()
+
+        if not record:
+            raise HTTPException(
+                status_code=404,
+                detail="Claim not found"
+            )
+
+        return record
+
+    except HTTPException:
+        raise
+
+    except Exception:
         raise HTTPException(
-            status_code=404,
-            detail="Claim not found"
+            status_code=500,
+            detail="Unable to retrieve claim"
         )
-
-    return claim
