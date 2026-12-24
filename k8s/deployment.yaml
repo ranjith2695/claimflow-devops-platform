@@ -1,0 +1,33 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: claimflow-api
+  namespace: claimflow
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: claimflow-api
+  template:
+    metadata:
+      labels:
+        app: claimflow-api
+    spec:
+      containers:
+        - name: claimflow-api
+          image: ranjuranjith/claimflow-api:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: claimflow-db-config
+            - secretRef:
+                name: claimflow-db-secret
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
