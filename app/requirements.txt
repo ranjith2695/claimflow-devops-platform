@@ -2,3 +2,4 @@ fastapi
 uvicorn[standard]
 pymysql
 boto3
+python-dotenv
